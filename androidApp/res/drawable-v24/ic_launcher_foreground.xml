@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Speech bubble -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,28 L78,28 C83.5,28 88,32.5 88,38 L88,64 C88,69.5 83.5,74 78,74 L52,74 L38,86 L40,74 L30,74 C24.5,74 20,69.5 20,64 L20,38 C20,32.5 24.5,28 30,28 Z" />
+    <!-- Friendly smile / sound wave inside bubble -->
+    <path
+        android:fillColor="#FF9800"
+        android:pathData="M35,44 A4,4 0 1,0 43,44 A4,4 0 1,0 35,44 Z" />
+    <path
+        android:fillColor="#4CAF50"
+        android:pathData="M50,44 A4,4 0 1,0 58,44 A4,4 0 1,0 50,44 Z" />
+    <path
+        android:fillColor="#E91E63"
+        android:pathData="M65,44 A4,4 0 1,0 73,44 A4,4 0 1,0 65,44 Z" />
+    <!-- Smile / voice arc -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#1E88E5"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:pathData="M38,56 Q54,66 70,56" />
+</vector>
