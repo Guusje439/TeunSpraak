@@ -1,10 +1,9 @@
-name: CI — Test & Build Android APK
+name: CI — Pull Request Test & Debug APK
 
 on:
-  push:
-    branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -25,7 +24,7 @@ jobs:
             ~/.cache/JetBrains/Kotlin
             ~/.cache/Amper
             ~/.gradle/caches
-          key: kotlin-toolchain-${{ runner.os }}-${{ hashFiles('kotlin', 'libs.versions.toml', '**/module.yaml') }}
+          key: kotlin-toolchain-${{ runner.os }}-${{ hashFiles('kotlin', 'libs.versions.toml', 'shared/module.yaml') }}
           restore-keys: |
             kotlin-toolchain-${{ runner.os }}-
 

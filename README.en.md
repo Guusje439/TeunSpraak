@@ -65,7 +65,7 @@ See the complete [User Guide (English)](./docs/en/USER_GUIDE.md) for step-by-ste
 ./kotlin build -m androidApp -v release     # Release
 ```
 
-Publish a new signed APK GitHub Release automatically by pushing a version tag:
+Every push to `main` (as well as `v*` tag pushes or manual GitHub Actions runs) automatically bumps the semantic version (`versionName` & `versionCode`), builds and signs the Android release APK, generates a **changelog including automated potential bugs & risk areas** in **GitHub Releases** and [`CHANGELOG.md`](./CHANGELOG.md). Include `[no release]` in a commit message to skip a release, or push a tag explicitly:
 ```bash
 git tag v1.0.0
 git push origin v1.0.0

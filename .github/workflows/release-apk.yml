@@ -1,18 +1,29 @@
-name: Release Android APK
+name: Auto Build & Release Android APK
 
 on:
   push:
+    branches: [ main, master ]
     tags:
       - 'v*'
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Versie-tag voor de release (bijv. v1.0.0)'
-        required: true
-        default: 'v1.0.0'
+        description: 'Optional explicit version tag (e.g. v1.2.0). Leave empty for automatic version bump.'
+        required: false
+        default: ''
         type: string
+      bump:
+        description: 'Version bump type when tag is empty'
+        required: false
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - patch
+          - minor
+          - major
       prerelease:
-        description: 'Markeer als pre-release (testversie)'
+        description: 'Mark as pre-release (test version)'
         required: false
         default: false
         type: boolean
@@ -20,54 +31,74 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-apk
+  cancel-in-progress: false
+
 jobs:
   build-and-release-apk:
-    name: Build, Sign & Publish Android Release APK
+    name: Auto Version, Test, Build APK & Publish Release
     runs-on: ubuntu-latest
+    if: >-
+      github.actor != 'github-actions[bot]' &&
+      !contains(github.event.head_commit.message || '', '[skip ci]') &&
+      !contains(github.event.head_commit.message || '', '[no release]')
 
     steps:
-      - name: Checkout repository
+      - name: Checkout full repository history
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Determine release version tag
+      - name: Compute next version & stamp androidApp/module.yaml
         id: version
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ github.event.inputs.tag }}"
-            PRERELEASE="${{ github.event.inputs.prerelease }}"
-          else
-            TAG="${GITHUB_REF_NAME}"
-            if [[ "$TAG" == *"-"* ]]; then
-              PRERELEASE="true"
-            else
-              PRERELEASE="false"
-            fi
-          fi
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
-          echo "Preparing release for tag: ${TAG} (prerelease=${PRERELEASE})"
+          python3 .github/scripts/generate_release_notes.py \
+            --mode compute-version \
+            --event-name "${{ github.event_name }}" \
+            --ref-name "${{ github.ref_name }}" \
+            --manual-tag "${{ github.event.inputs.tag || '' }}" \
+            --bump "${{ github.event.inputs.bump || 'auto' }}" \
+            --prerelease "${{ github.event.inputs.prerelease || 'false' }}" \
+            --run-number "${{ github.run_number }}" \
+            --apply-version \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Stop early if commit already released
+        if: steps.version.outputs.should_release != 'true'
+        run: |
+          echo "Skipping release: ${{ steps.version.outputs.reason }}"
 
       - name: Cache Kotlin Toolchain & Gradle downloads
+        if: steps.version.outputs.should_release == 'true'
         uses: actions/cache@v4
         with:
           path: |
             ~/.cache/JetBrains/Kotlin
             ~/.cache/Amper
             ~/.gradle/caches
-          key: kotlin-toolchain-${{ runner.os }}-${{ hashFiles('kotlin', 'libs.versions.toml', '**/module.yaml') }}
+          key: kotlin-toolchain-${{ runner.os }}-${{ hashFiles('kotlin', 'libs.versions.toml', 'shared/module.yaml') }}
           restore-keys: |
             kotlin-toolchain-${{ runner.os }}-
 
       - name: Make Kotlin Toolchain wrapper executable
+        if: steps.version.outputs.should_release == 'true'
         run: chmod +x ./kotlin
 
       - name: Run unit tests before releasing
-        run: ./kotlin test -m shared -p android
+        if: steps.version.outputs.should_release == 'true'
+        run: |
+          set -o pipefail
+          ./kotlin test -m shared -p android 2>&1 | tee "$RUNNER_TEMP/test.log"
 
-      - name: Build Android release APK
-        run: ./kotlin build -m androidApp -v release
+      - name: Build Android release APK (${{ steps.version.outputs.tag }})
+        if: steps.version.outputs.should_release == 'true'
+        run: |
+          set -o pipefail
+          ./kotlin build -m androidApp -v release 2>&1 | tee "$RUNNER_TEMP/build.log"
 
       - name: Align & Sign Android release APK
+        if: steps.version.outputs.should_release == 'true'
         id: sign
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -139,65 +170,88 @@ jobs:
           echo "sha_path=dist/TeunSpraak-${RELEASE_TAG}.apk.sha256" >> "$GITHUB_OUTPUT"
           echo "sign_mode=${SIGN_MODE}" >> "$GITHUB_OUTPUT"
 
-      - name: Upload signed APK workflow artifact
+      - name: Generate Changelog & Potential Bugs Report
+        if: steps.version.outputs.should_release == 'true'
+        run: |
+          python3 .github/scripts/generate_release_notes.py \
+            --mode generate-notes \
+            --tag "${{ steps.version.outputs.tag }}" \
+            --prev-tag "${{ steps.version.outputs.prev_tag }}" \
+            --version-name "${{ steps.version.outputs.version_name }}" \
+            --version-code "${{ steps.version.outputs.version_code }}" \
+            --test-log "$RUNNER_TEMP/test.log" \
+            --build-log "$RUNNER_TEMP/build.log" \
+            --sign-mode "${{ steps.sign.outputs.sign_mode }}" \
+            --repo-slug "${{ github.repository }}" \
+            --notes-out "dist/CHANGELOG-${{ steps.version.outputs.tag }}.md" \
+            --changelog-file "CHANGELOG.md"
+
+          cat "dist/CHANGELOG-${{ steps.version.outputs.tag }}.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit updated version & CHANGELOG.md (branch releases)
+        if: steps.version.outputs.should_release == 'true' && startsWith(github.ref, 'refs/heads/')
+        id: commit_changelog
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add CHANGELOG.md androidApp/module.yaml
+          if git diff --cached --quiet; then
+            echo "No changelog/version changes to commit."
+            echo "release_target=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          else
+            git commit -m "chore(release): ${{ steps.version.outputs.tag }} [skip ci]"
+            if git push origin "HEAD:${{ github.ref_name }}"; then
+              NEW_SHA=$(git rev-parse HEAD)
+              echo "Pushed version & changelog commit: ${NEW_SHA}"
+              echo "release_target=${NEW_SHA}" >> "$GITHUB_OUTPUT"
+            else
+              echo "::warning::Could not push CHANGELOG.md commit back to branch (branch protection?). Continuing release on original commit."
+              echo "release_target=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Upload signed APK & changelog artifact
+        if: steps.version.outputs.should_release == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: TeunSpraak-${{ steps.version.outputs.tag }}-apk
+          name: TeunSpraak-${{ steps.version.outputs.tag }}-release
           path: |
             ${{ steps.sign.outputs.apk_path }}
             ${{ steps.sign.outputs.sha_path }}
+            dist/CHANGELOG-${{ steps.version.outputs.tag }}.md
 
-      - name: Publish GitHub Release with APK
+      - name: Publish GitHub Release (Version + APK + Changelog & Potential Bugs)
+        if: steps.version.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
           APK_PATH: ${{ steps.sign.outputs.apk_path }}
           SHA_PATH: ${{ steps.sign.outputs.sha_path }}
-          SIGN_MODE: ${{ steps.sign.outputs.sign_mode }}
+          NOTES_PATH: dist/CHANGELOG-${{ steps.version.outputs.tag }}.md
+          RELEASE_TARGET: ${{ steps.commit_changelog.outputs.release_target || github.sha }}
         run: |
           set -euo pipefail
 
-          SIGN_NOTE=""
-          if [ "$SIGN_MODE" = "ephemeral" ]; then
-            SIGN_NOTE=$'\n> ℹ️ **Ondertekening / Signing:** Deze APK is automatisch ondertekend met een tijdelijke GitHub Actions-sleutel. Voor soepele updates zonder opnieuw installeren kun je vaste keystore-secrets instellen (zie `docs/nl/ONTWIKKELAARS.md` / `docs/en/DEVELOPER_GUIDE.md`).'
-          fi
-
-          cat > "$RUNNER_TEMP/release-notes.md" <<EOF
-          ## 🗣️ TeunSpraak ${TAG}
-
-          ### 🇳🇱 Installeren op een Android tablet
-          1. Download **\`TeunSpraak-${TAG}.apk\`** hieronder op je Android tablet.
-          2. Open het bestand en tik op **Installeren**.
-          3. Beheer pictogrammen, indelingen en Nederlandse geluiden direct op de tablet of via de browser op **\`http://teunspraak.local:8080\`**.
-
-          ### 🇬🇧 Installing on an Android tablet
-          1. Download **\`TeunSpraak-${TAG}.apk\`** below on your Android tablet.
-          2. Open the APK file and tap **Install**.
-          3. Customize pictograms, layouts, and Dutch speech directly on the tablet or via browser at **\`http://teunspraak.local:8080\`**.
-          ${SIGN_NOTE}
-
-          ---
-          **Licentie / License:** GNU General Public License v3.0 (\`GPL-3.0-or-later\`)
-          EOF
-
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists — updating assets and notes..."
-            gh release upload "$TAG" "$APK_PATH" "$SHA_PATH" --clobber
-            gh release edit "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
+            echo "Release $TAG already exists — updating assets and changelog..."
+            gh release upload "$TAG" "$APK_PATH" "$SHA_PATH" "$NOTES_PATH" --clobber
+            gh release edit "$TAG" --notes-file "$NOTES_PATH"
           else
             EXTRA_ARGS=()
             if [ "$PRERELEASE" = "true" ]; then
               EXTRA_ARGS+=(--prerelease)
             fi
-            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-              EXTRA_ARGS+=(--target "${GITHUB_SHA}")
+            if [[ "${{ github.ref }}" != refs/tags/* ]]; then
+              EXTRA_ARGS+=(--target "$RELEASE_TARGET")
             fi
             gh release create "$TAG" \
               "$APK_PATH" \
               "$SHA_PATH" \
+              "$NOTES_PATH" \
               --title "TeunSpraak ${TAG}" \
-              --notes-file "$RUNNER_TEMP/release-notes.md" \
-              --generate-notes \
+              --notes-file "$NOTES_PATH" \
               "${EXTRA_ARGS[@]}"
           fi

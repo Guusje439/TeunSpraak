@@ -67,7 +67,7 @@ Zie de volledige [Gebruikershandleiding (Nederlands)](./docs/nl/GEBRUIKERSHANDLE
 ./kotlin build -m androidApp -v release     # Release
 ```
 
-Een nieuwe GitHub Release met automatische APK-build maak je met een tag:
+Elke push naar `main` (of een `v*`-tag / handmatige GitHub Actions run) bouwt automatisch een nieuwe versie met **ondertekende Android APK**, bijgewerkte `versionName`/`versionCode`, en een automatisch gegenereerde **changelog inclusief mogelijke bugs & aandachtspunten** onder **GitHub Releases** (en in [`CHANGELOG.md`](./CHANGELOG.md)). Voeg `[no release]` toe aan een commitbericht om een release over te slaan, of tag handmatig:
 ```bash
 git tag v1.0.0
 git push origin v1.0.0

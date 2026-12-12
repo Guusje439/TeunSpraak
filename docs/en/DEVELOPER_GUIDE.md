@@ -67,24 +67,28 @@ Generated APK locations:
 
 ---
 
-## 4. Automated GitHub Release APK Deployment
+## 4. Automated GitHub Release APK Pipeline (Versions, Changelogs & Potential Bugs)
 
-The workflow [`.github/workflows/release-apk.yml`](../../.github/workflows/release-apk.yml) automatically builds, signs, verifies, and publishes an installable **Android APK** to GitHub Releases.
+The workflow [`.github/workflows/release-apk.yml`](../../.github/workflows/release-apk.yml) + helper script [`.github/scripts/generate_release_notes.py`](../../.github/scripts/generate_release_notes.py) automatically builds, versions, signs, and publishes an installable **Android APK** to **GitHub Releases** on every release.
 
-### Triggering a Release
-1. **Push a version tag (recommended):**
+### How Releases Are Triggered
+1. **Automatically on every push to `main` / `master` (default):**
+   - Automatically calculates the next semantic version from the latest `v*` tag (`v1.0.0` initially, then bumps `patch` by default, `minor` if commits include `feat:`, or `major` on `BREAKING CHANGE` / `!:`).
+   - Add `[no release]` or `[skip ci]` to a commit message if you want to skip creating a release for that commit.
+2. **Or push an explicit version tag:**
    ```bash
-   git tag v1.0.0
-   git push origin v1.0.0
+   git tag v1.2.0
+   git push origin v1.2.0
    ```
-2. **Or run manually on GitHub:** open **Actions → Release Android APK → Run workflow**, enter a version tag (e.g., `v1.0.0`), and click **Run workflow**.
+3. **Or run manually on GitHub:** open **Actions → Auto Build & Release Android APK → Run workflow**, optionally enter an explicit tag or choose `auto` / `patch` / `minor` / `major`.
 
-The workflow automatically:
-1. Runs all unit tests (`./kotlin test -m shared -p android`).
-2. Builds the release APK (`./kotlin build -m androidApp -v release`).
-3. Runs `zipalign` + `apksigner` signing and verifies the APK signature.
-4. Generates a SHA-256 checksum (`TeunSpraak-v1.0.0.apk.sha256`).
-5. Publishes a **GitHub Release** with bilingual Dutch/English release notes and the attached APK.
+### What Runs Every Time
+1. Computes `versionName` and monotonic `versionCode` (e.g. `1.2.3` → `10203`) and stamps them into `androidApp/module.yaml` so Android displays the exact app version.
+2. Runs all unit tests (`./kotlin test -m shared -p android`).
+3. Builds the release APK (`./kotlin build -m androidApp -v release`), runs `zipalign` + `apksigner`, verifies the signature, and generates a `.sha256` checksum.
+4. Generates a structured **Changelog + Potential Bugs & Risk Areas** report by analyzing commits, changed subsystems, static code smells (`TODO`/`FIXME`, `!!`, empty `catch`, blocking calls), compiler/test warnings, and signing status.
+5. Prepends the entry into [`CHANGELOG.md`](../../CHANGELOG.md) and commits it back with `[skip ci]` (safely skipped if branch protection blocks direct pushes).
+6. Publishes a **GitHub Release** (appearing under **Releases / Versions**) with `TeunSpraak-vX.Y.Z.apk`, `TeunSpraak-vX.Y.Z.apk.sha256`, `CHANGELOG-vX.Y.Z.md`, and the full release notes.
 
 ### Optional (Recommended): Configure a Persistent Release Keystore
 To allow tablets to upgrade smoothly between releases without uninstalling first, configure these 4 secrets in **GitHub Repository → Settings → Secrets and variables → Actions**:

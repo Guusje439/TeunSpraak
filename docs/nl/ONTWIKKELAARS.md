@@ -67,24 +67,28 @@ De gebouwde APK's verschijnen in:
 
 ---
 
-## 4. Automatisch APK releasen via GitHub Actions
+## 4. Automatische GitHub Release APK Pipeline (Versies, Changelogs & Mogelijke Bugs)
 
-De workflow [`.github/workflows/release-apk.yml`](../../.github/workflows/release-apk.yml) bouwt en publiceert automatisch een installeerbare **Android APK** bij elke GitHub Release.
+De workflow [`.github/workflows/release-apk.yml`](../../.github/workflows/release-apk.yml) samen met [`.github/scripts/generate_release_notes.py`](../../.github/scripts/generate_release_notes.py) bouwt, nummert, ondertekent en publiceert automatisch een installeerbare **Android APK** bij **GitHub Releases**.
 
-### Een nieuwe release uitbrengen
-1. **Via een Git-tag (aanbevolen):**
+### Wanneer wordt een nieuwe versie gemaakt?
+1. **Automatisch bij elke push naar `main` / `master`:**
+   - Berekent automatisch het volgende versienummer vanaf de laatste `v*`-tag (`v1.0.0` bij de eerste release, daarna standaard `patch`, `minor` bij `feat:`-commits, of `major` bij `BREAKING CHANGE` / `!:`).
+   - Zet `[no release]` of `[skip ci]` in je commitbericht als je een keer géén release wilt maken.
+2. **Of met een eigen Git-tag:**
    ```bash
-   git tag v1.0.0
-   git push origin v1.0.0
+   git tag v1.2.0
+   git push origin v1.2.0
    ```
-2. **Of handmatig op GitHub:** ga naar **Actions → Release Android APK → Run workflow**, vul een versienummer in (bijv. `v1.0.0`) en start de workflow.
+3. **Of handmatig op GitHub:** ga naar **Actions → Auto Build & Release Android APK → Run workflow** en kies `auto`, `patch`, `minor`, `major` of een eigen tag.
 
-De workflow voert automatisch uit:
-1. Alle unit-tests (`./kotlin test -m shared -p android`)
-2. Release APK build (`./kotlin build -m androidApp -v release`)
-3. `zipalign` + `apksigner` ondertekening en handtekening-verificatie
-4. SHA-256 checksum (`TeunSpraak-v1.0.0.apk.sha256`)
-5. Aanmaken van een **GitHub Release** met de APK en tweetalige release-notes.
+### Wat gebeurt er elke keer automatisch?
+1. Stelt `versionName` en een oplopende `versionCode` (bijv. `1.2.3` → `10203`) in binnen `androidApp/module.yaml`, zodat het versienummer ook in Android zelf klopt.
+2. Voert alle unit-tests uit (`./kotlin test -m shared -p android`).
+3. Bouwt de release APK (`./kotlin build -m androidApp -v release`), voert `zipalign` + `apksigner` uit, controleert de handtekening en maakt een `.sha256` checksum.
+4. Genereert een overzichtelijke **Changelog + Mogelijke bugs & aandachtspunten** op basis van commits, gewijzigde onderdelen, statische code-checks (`TODO`/`FIXME`, `!!`, lege `catch`-blokken), compiler/test-waarschuwingen en ondertekenstatus.
+5. Werkt [`CHANGELOG.md`](../../CHANGELOG.md) bij en commit deze met `[skip ci]` terug naar de branch (of slaat de commit veilig over bij branch protection).
+6. Publiceert een **GitHub Release** (zichtbaar onder **Releases / Versions**) met `TeunSpraak-vX.Y.Z.apk`, `TeunSpraak-vX.Y.Z.apk.sha256` en `CHANGELOG-vX.Y.Z.md`.
 
 ### Optioneel (aanbevolen): Vaste Release Keystore instellen
 Zodat gebruikers nieuwe versies over een oude versie heen kunnen installeren zonder data te verliezen, stel je éénmalig een eigen release-keystore in via **GitHub Repository → Settings → Secrets and variables → Actions**:

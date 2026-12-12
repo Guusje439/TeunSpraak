@@ -153,11 +153,15 @@ Future contributors and AI agents can pick up any of these cleanly:
 
 ## 6. Release & Signing Notes
 
-- See `.github/workflows/release-apk.yml` for the automated GitHub Release pipeline.
-- Pushing any tag starting with `v` (e.g., `git tag v1.0.0 && git push origin v1.0.0`) automatically runs tests, builds the release APK, signs it, generates a `.sha256` checksum, and publishes a GitHub Release.
+- See `.github/workflows/release-apk.yml` and `.github/scripts/generate_release_notes.py` for the automated GitHub Release pipeline.
+- Every push to `main`/`master` (unless marked `[skip ci]` / `[no release]`), every `v*` tag push, or manual `workflow_dispatch` automatically:
+  1. Computes the next semantic version (`v1.0.0`, `v1.0.1`, etc.) and stamps `versionName` + monotonic `versionCode` into `androidApp/module.yaml`.
+  2. Runs unit tests, builds & aligns & signs the Android release APK, and computes `.sha256`.
+  3. Generates categorized release notes **including an automated Potential Bugs & Risk Areas analysis** from the git diff, touched subsystems, static code checks, and build/test logs, and prepends it to `CHANGELOG.md`.
+  4. Publishes a versioned **GitHub Release** with `TeunSpraak-vX.Y.Z.apk`, `.sha256`, and `CHANGELOG-vX.Y.Z.md`.
 - For **consistent app upgrades without uninstalling**, configure these four optional GitHub Repository Secrets:
   - `ANDROID_KEYSTORE_BASE64`
   - `ANDROID_KEYSTORE_PASSWORD`
   - `ANDROID_KEY_ALIAS`
   - `ANDROID_KEY_PASSWORD`
-- If those secrets are not yet set, the workflow automatically generates an ephemeral signing keystore so the release APK is still immediately installable on Android tablets (with a clear note in the release body).
+- If those secrets are not yet set, the workflow automatically generates an ephemeral signing keystore so the release APK is still immediately installable on Android tablets (and flags the upgrade caveat in the Potential Bugs section).

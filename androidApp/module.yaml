@@ -11,3 +11,5 @@ settings:
   android:
     namespace: com.guusje.teun_spraak
     applicationId: com.guusje.teun_spraak
+    versionCode: 10000
+    versionName: "1.0.0"
