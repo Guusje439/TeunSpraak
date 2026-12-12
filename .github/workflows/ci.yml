@@ -1,0 +1,57 @@
+name: CI — Test & Build Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    name: Unit Tests & Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Kotlin Toolchain & Gradle downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/JetBrains/Kotlin
+            ~/.cache/Amper
+            ~/.gradle/caches
+          key: kotlin-toolchain-${{ runner.os }}-${{ hashFiles('kotlin', 'libs.versions.toml', '**/module.yaml') }}
+          restore-keys: |
+            kotlin-toolchain-${{ runner.os }}-
+
+      - name: Make Kotlin Toolchain wrapper executable
+        run: chmod +x ./kotlin
+
+      - name: Run unit tests (shared / android)
+        run: ./kotlin test -m shared -p android
+
+      - name: Build Android debug APK
+        run: ./kotlin build -m androidApp
+
+      - name: Collect debug APK
+        run: |
+          mkdir -p dist
+          APK_PATH=$(find build/tasks/_androidApp_buildAndroidDebug -maxdepth 1 -name "*.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            APK_PATH=$(find build -name "*-debug.apk" | head -n 1)
+          fi
+          test -n "$APK_PATH"
+          cp "$APK_PATH" dist/TeunSpraak-debug.apk
+          ls -lh dist/TeunSpraak-debug.apk
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TeunSpraak-debug-apk
+          path: dist/TeunSpraak-debug.apk
+          retention-days: 14

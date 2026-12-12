@@ -1,21 +1,36 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# TeunSpraak ProGuard / R8 Rules
+# Preserve kotlinx.serialization generated serializers and models for JSON persistence & Web API
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
+}
+-keepclasseswithmembers class kotlinx.serialization.json.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+-keep,includedescriptorclasses class com.guusje.teun_spraak.model.**$$serializer { *; }
+-keepclassmembers class com.guusje.teun_spraak.model.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.guusje.teun_spraak.model.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+-keep,includedescriptorclasses class com.guusje.teun_spraak.data.**$$serializer { *; }
+-keepclassmembers class com.guusje.teun_spraak.data.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.guusje.teun_spraak.data.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+-keep,includedescriptorclasses class com.guusje.teun_spraak.web.**$$serializer { *; }
+-keepclassmembers class com.guusje.teun_spraak.web.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.guusje.teun_spraak.web.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}

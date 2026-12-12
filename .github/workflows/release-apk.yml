@@ -1,0 +1,203 @@
+name: Release Android APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Versie-tag voor de release (bijv. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+        type: string
+      prerelease:
+        description: 'Markeer als pre-release (testversie)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release-apk:
+    name: Build, Sign & Publish Android Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release version tag
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+            PRERELEASE="${{ github.event.inputs.prerelease }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            if [[ "$TAG" == *"-"* ]]; then
+              PRERELEASE="true"
+            else
+              PRERELEASE="false"
+            fi
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "Preparing release for tag: ${TAG} (prerelease=${PRERELEASE})"
+
+      - name: Cache Kotlin Toolchain & Gradle downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/JetBrains/Kotlin
+            ~/.cache/Amper
+            ~/.gradle/caches
+          key: kotlin-toolchain-${{ runner.os }}-${{ hashFiles('kotlin', 'libs.versions.toml', '**/module.yaml') }}
+          restore-keys: |
+            kotlin-toolchain-${{ runner.os }}-
+
+      - name: Make Kotlin Toolchain wrapper executable
+        run: chmod +x ./kotlin
+
+      - name: Run unit tests before releasing
+        run: ./kotlin test -m shared -p android
+
+      - name: Build Android release APK
+        run: ./kotlin build -m androidApp -v release
+
+      - name: Align & Sign Android release APK
+        id: sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+
+          RAW_APK=$(find build/tasks/_androidApp_buildAndroidRelease -maxdepth 1 -name "*.apk" | head -n 1 || true)
+          if [ -z "$RAW_APK" ]; then
+            RAW_APK=$(find build -name "*release*.apk" | head -n 1 || true)
+          fi
+          if [ -z "$RAW_APK" ]; then
+            echo "ERROR: Could not locate built release APK" >&2
+            find build -name "*.apk" || true
+            exit 1
+          fi
+          echo "Found built APK: $RAW_APK"
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BUILD_TOOLS_DIR=$(find "$SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          echo "Using Android build-tools: $BUILD_TOOLS_DIR"
+
+          mkdir -p dist
+          ALIGNED_APK="dist/aligned.apk"
+          FINAL_APK="dist/TeunSpraak-${RELEASE_TAG}.apk"
+
+          "$BUILD_TOOLS_DIR/zipalign" -f -p 4 "$RAW_APK" "$ALIGNED_APK"
+
+          KEYSTORE_PATH="$RUNNER_TEMP/teunspraak-signing.jks"
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Signing with configured repository release keystore..."
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            SIGN_MODE="permanent"
+          else
+            echo "No release keystore secrets found; generating temporary installable signing key..."
+            KEYSTORE_PASSWORD="teunspraak-temp-password"
+            KEY_PASSWORD="teunspraak-temp-password"
+            KEY_ALIAS="teunspraak"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_PATH" \
+              -storepass "$KEYSTORE_PASSWORD" \
+              -keypass "$KEY_PASSWORD" \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=TeunSpraak Open Source, O=TeunSpraak, L=Netherlands, C=NL"
+            SIGN_MODE="ephemeral"
+          fi
+
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks "$KEYSTORE_PATH" \
+            --ks-pass "pass:${KEYSTORE_PASSWORD}" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --key-pass "pass:${KEY_PASSWORD}" \
+            --out "$FINAL_APK" \
+            "$ALIGNED_APK"
+
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose "$FINAL_APK"
+          rm -f "$KEYSTORE_PATH" "$ALIGNED_APK"
+
+          (cd dist && sha256sum "TeunSpraak-${RELEASE_TAG}.apk" > "TeunSpraak-${RELEASE_TAG}.apk.sha256")
+          ls -lh dist/
+
+          echo "apk_path=${FINAL_APK}" >> "$GITHUB_OUTPUT"
+          echo "sha_path=dist/TeunSpraak-${RELEASE_TAG}.apk.sha256" >> "$GITHUB_OUTPUT"
+          echo "sign_mode=${SIGN_MODE}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload signed APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TeunSpraak-${{ steps.version.outputs.tag }}-apk
+          path: |
+            ${{ steps.sign.outputs.apk_path }}
+            ${{ steps.sign.outputs.sha_path }}
+
+      - name: Publish GitHub Release with APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          APK_PATH: ${{ steps.sign.outputs.apk_path }}
+          SHA_PATH: ${{ steps.sign.outputs.sha_path }}
+          SIGN_MODE: ${{ steps.sign.outputs.sign_mode }}
+        run: |
+          set -euo pipefail
+
+          SIGN_NOTE=""
+          if [ "$SIGN_MODE" = "ephemeral" ]; then
+            SIGN_NOTE=$'\n> ℹ️ **Ondertekening / Signing:** Deze APK is automatisch ondertekend met een tijdelijke GitHub Actions-sleutel. Voor soepele updates zonder opnieuw installeren kun je vaste keystore-secrets instellen (zie `docs/nl/ONTWIKKELAARS.md` / `docs/en/DEVELOPER_GUIDE.md`).'
+          fi
+
+          cat > "$RUNNER_TEMP/release-notes.md" <<EOF
+          ## 🗣️ TeunSpraak ${TAG}
+
+          ### 🇳🇱 Installeren op een Android tablet
+          1. Download **\`TeunSpraak-${TAG}.apk\`** hieronder op je Android tablet.
+          2. Open het bestand en tik op **Installeren**.
+          3. Beheer pictogrammen, indelingen en Nederlandse geluiden direct op de tablet of via de browser op **\`http://teunspraak.local:8080\`**.
+
+          ### 🇬🇧 Installing on an Android tablet
+          1. Download **\`TeunSpraak-${TAG}.apk\`** below on your Android tablet.
+          2. Open the APK file and tap **Install**.
+          3. Customize pictograms, layouts, and Dutch speech directly on the tablet or via browser at **\`http://teunspraak.local:8080\`**.
+          ${SIGN_NOTE}
+
+          ---
+          **Licentie / License:** GNU General Public License v3.0 (\`GPL-3.0-or-later\`)
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists — updating assets and notes..."
+            gh release upload "$TAG" "$APK_PATH" "$SHA_PATH" --clobber
+            gh release edit "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
+          else
+            EXTRA_ARGS=()
+            if [ "$PRERELEASE" = "true" ]; then
+              EXTRA_ARGS+=(--prerelease)
+            fi
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              EXTRA_ARGS+=(--target "${GITHUB_SHA}")
+            fi
+            gh release create "$TAG" \
+              "$APK_PATH" \
+              "$SHA_PATH" \
+              --title "TeunSpraak ${TAG}" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              --generate-notes \
+              "${EXTRA_ARGS[@]}"
+          fi
